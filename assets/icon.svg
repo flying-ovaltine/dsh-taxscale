@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" role="img" aria-label="税衡 TaxScale">
+  <defs>
+    <linearGradient id="tsBeam" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3b7dd8"/>
+      <stop offset="1" stop-color="#1f5fb8"/>
+    </linearGradient>
+  </defs>
+  <!-- 账页：左下角一卷起的单据，给天平一个"衡"的对象 -->
+  <path d="M9.5 21.5h9.8a2.2 2.2 0 0 1 2.2 2.2v6.4a1.6 1.6 0 0 1-1.6 1.6H9.5a1.6 1.6 0 0 1-1.6-1.6v-7a1.6 1.6 0 0 1 1.6-1.6z"
+        fill="#e8f0fc"/>
+  <path d="M9.5 21.5h9.8a2.2 2.2 0 0 1 2.2 2.2v6.4a1.6 1.6 0 0 1-1.6 1.6H9.5a1.6 1.6 0 0 1-1.6-1.6v-7a1.6 1.6 0 0 1 1.6-1.6z"
+        fill="none" stroke="#1f5fb8" stroke-width="1.5" stroke-linejoin="round"/>
+  <path d="M19.4 23.9h-2.7a1.1 1.1 0 0 0 0 2.2h1.6a1.1 1.1 0 0 1 0 2.2H15.6"
+        fill="none" stroke="#5b93dd" stroke-width="1.2" stroke-linecap="round"/>
+
+  <!-- 天平：立柱 + 横梁 -->
+  <path d="M18 4.6v9.2" fill="none" stroke="#1f5fb8" stroke-width="1.8" stroke-linecap="round"/>
+  <path d="M11.2 7.6h13.6" fill="none" stroke="url(#tsBeam)" stroke-width="1.8" stroke-linecap="round"/>
+  <circle cx="18" cy="4.3" r="1.5" fill="#3b7dd8"/>
+
+  <!-- 左盘 -->
+  <path d="M11.2 7.6l-2.1 4.1a2.6 2.6 0 0 0 4.2 0z" fill="#dbe8fa" stroke="#1f5fb8" stroke-width="1.4" stroke-linejoin="round"/>
+  <path d="M8.3 11.9h5.8" fill="none" stroke="#1f5fb8" stroke-width="1.4" stroke-linecap="round"/>
+
+  <!-- 右盘 -->
+  <path d="M24.8 7.6l-2.1 4.1a2.6 2.6 0 0 0 4.2 0z" fill="#dbe8fa" stroke="#1f5fb8" stroke-width="1.4" stroke-linejoin="round"/>
+  <path d="M21.9 11.9h5.8" fill="none" stroke="#1f5fb8" stroke-width="1.4" stroke-linecap="round"/>
+
+  <!-- 底座 -->
+  <path d="M14.6 16.9h6.8" fill="none" stroke="#1f5fb8" stroke-width="1.6" stroke-linecap="round"/>
+</svg>

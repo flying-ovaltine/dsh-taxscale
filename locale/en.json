@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "TaxScale · tax workbench",
+    "description": "A workbench for tax practitioners: enter project revenue and taxpayer identity, and get VAT, surcharges, stamp duty, corporate income tax, individual income tax, property tax, land use tax, land appreciation tax and consumption tax computed with the exact citation and formula for every line. Runs statement reconciliation and return cross-checks (seven variance groups, each with its equation, gap, likely causes, evidence needed and what an unexplained gap means), then produces a computation worksheet and a compliance report exportable to xlsx or CSV. Ships with 6 conversation tools and 3 skills. Policy basis dated 2026-11-19. No attestation opinions, no signatures, no filing on a taxpayer's behalf.",
+    "detail": "docs/DETAIL.md"
+  }
+}

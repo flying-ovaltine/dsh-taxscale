@@ -1,83 +1,99 @@
-# 税衡 · TaxScale（DSH 版）
+# 税衡 · TaxScale（DSH 版 v2.1.0）
 
-三十年从业的税务总监。三个 Agent Skill：查错、算税填表、审单据。由 WorkBuddy 专家包迁移而来，转成 DSH 可装载格式。
+财税师工作台。录一遍业务数据，得到一张带依据、带算式、能复核的税额表；跑一遍三表勾稽，把"哪里长得不对"摆到桌面上；出底稿和报告，导成 xlsx 交出去。
+
+三个 Agent Skill（查错 / 算税填表 / 审单据）保留原样，v2.0.0 在它们之上加了一个面板和六个工具。
 
 ## 包含什么
 
 ```
 dsh-taxscale/
+├── index.js                 # Host：注册 3 个技能 + 6 个工具
+├── cordis.patch.yml         # 组合包 patch
+├── package.json             # dsh.bundle.patch + dsh.client(web)
 ├── plugin.json              # Agent Plugins 1.0 清单（Bridge 读它识别包）
-├── package.json             # DSH 原生组合包清单（dsh.bundle）
-├── cordis.patch.yml         # patch：声明元数据 + 三个 skill
-├── index.js                 # 入口：把三个技能注册进宿主技能表
-└── skills/
-    ├── tax-diagnosis/       # SKILL.md + references/ + templates/（查）
-    ├── tax-filing/          # SKILL.md + references/ + templates/（算）
-    └── tax-review/          # SKILL.md + references/ + templates/（审）
+├── engine/                  # 算税引擎（面板与工具共用）
+├── client/                  # 面板（index.js 是生成产物）
+├── scripts/build-client.mjs # 把 engine/ + client/ 打成浏览器模块
+├── skills/
+│   ├── tax-diagnosis/       # SKILL.md + references/ + templates/（查）
+│   ├── tax-filing/          # SKILL.md + references/ + templates/（算）
+│   └── tax-review/          # SKILL.md + references/ + templates/（审）
+├── locale/ docs/ assets/
+└── test/                    # engine / xlsx / client 三组自检
 ```
 
-三个技能：
+## v2.0.0 加了什么
 
-| 技能 | 干什么 | 触发场景 |
-|---|---|---|
-| tax-diagnosis | 报表穿透验数、七组差异、风险定级、优惠与临界点、合同条款 | 给报表做税务体检 |
-| tax-filing | 增值税/附加/印花/所得税/个税算税，逐栏填报，办税流程材料 | 算某一期该缴多少、表怎么填 |
-| tax-review | 逐张审单据能否入账、抵扣、税前扣除，三流一致 | 给一批凭证发票做审核 |
+| 能力 | 位置 |
+|---|---|
+| 面板「税衡」：五页签，录数据实时算 | `client/` |
+| 六个工具：算税、勾稽、底稿、报告、读表、导出 | `index.js` |
+| 九税种算税引擎（含临界点与告警） | `engine/` |
+| xlsx / csv 读写（零依赖） | `engine/zip.js`、`xlsx.js`、`xlsx-browser.js` |
+| 测算底稿与检测报告（Markdown） | `engine/render.js` |
 
-## 在 DSH 上的适配（v1.4.0）
+技能正文一个字没改。v1.4.0 那层技能注册逻辑也原样保留——原来能用，就没动它。
 
-原包（v1.3.0）把三个技能写在 `cordis.patch.yml` 的 `meta.skills` 里，`index.js` 的 `apply()` 是空的。**DSH 不消费这个字段**：技能只能来自文件系统 provider（`dsh-skill-filesystem`，默认不启用）或插件自己调用 `ctx.skills.register(...)`。照原样安装会得到一个装了等于没装的空壳。
+## 为什么面板和工具不会算出两个数
 
-v1.4.0 只补了这一层，**技能的正文一个字没改**：
+`engine/` 是唯一真相源。面板调用 `computeAll()`，工具也调用 `computeAll()`，底稿渲染读的是同一次计算的返回值。
 
-- `index.js` 增加 `inject = ['skills']`，逐个读取 `skills/<id>/SKILL.md`，解析 frontmatter 的 `name` / `description`，用 `ctx.skills.register({ name, description, content, resourceBase: { kind: 'directory', path } })` 注册。
-- `resourceBase` 指向该技能自己的目录，`references/` 与 `templates/` 才能被加载方按需读取。
-- 单个技能读坏只告警、不中断启动；宿主没有 `skills` 服务时只告警一次。
-- 新增 `test/smoke.mjs`：`node --test test/smoke.mjs` 会核对三个技能都注册、正文与原文一致、references/templates 数量齐全。
+面板里**不做任何税额计算**——一旦面板自己算一遍，它和底稿就会出现第二个真相源，然后开始互相打架。
 
-`cordis.patch.yml` 里的 `meta.skills` 保留不动——它对其他 harness 仍然有意义，只是 DSH 这边不再依赖它。
+## 安装
 
-## 安装（三选一）
-
-### 方式一：作为 DSH 组合包安装（推荐）
-
-需要有 `dsh` 命令行工具。本机当前未安装 dsh CLI，以下为通用命令：
+作为 DSH 组合包安装（推荐）：
 
 ```bash
-dsh plugin --profile desktop add ./dsh-taxscale
-# 或指向本目录的绝对路径
-dsh plugin --profile desktop add D:/workbuddy运行内存/2026-11-19-13-04-21/dist/dsh-taxscale
+dsh plugin --profile desktop add ./taxscale
 ```
 
-装完重启 DSH。若插件面板列出「财税合规检测 / 报税测算与填报 / 单据合规审核」三个技能，即加载成功。
+或在插件市场搜「税衡」。
 
-### 方式二：只装技能（无需命令行）
+装完重启 DSH。若边栏出现「税衡」入口、插件面板列出六个 `tax_*` 工具与三个技能，即加载成功。
 
-把 `skills/` 下的三个文件夹整个拷进 DSH 的全局技能目录：
+### 只装技能（不需要面板）
 
+把 `skills/` 下的三个文件夹拷进 `~/.dsh/skills/`，每个目录里保留 `SKILL.md`。
+
+## 开发
+
+```sh
+node scripts/build-client.mjs      # 改完 engine/ 或 client/ 必须重新打包
+node --test test/*.test.mjs        # 全量自检（199 项）
 ```
-~/.dsh/skills/tax-diagnosis/
-~/.dsh/skills/tax-filing/
-~/.dsh/skills/tax-review/
-```
 
-每个目录里必须保留 `SKILL.md`（DSH 靠它发现技能）。若 DSH 装了 Agent Skills 管理插件，在「设置 → Agent Skills」里刷新/重新扫描即可。
+`client/index.js` 是**生成产物**，不要直接改。改 `client/panel.js`、`client/strings.js`、`client/store.js` 或 `engine/*.js`，然后跑打包脚本。
 
-### 方式三：装了 Agents Plugins Bridge 的情况
-
-Bridge 会读取根目录的 `plugin.json`，自动识别 `skills/` 目录并挂载为隔离的 skill 行。把整个 `dsh-taxscale/` 目录按 Bridge 的安装流程导入即可。
+打包脚本做的事：按依赖顺序把引擎与面板内联成一个作用域（`import`/`export` 变成同作用域函数），把 `node:zlib` 那个点换成 `DecompressionStream`，外面套上 DSH 客户端模块契约。不引打包器——这个插件不该有构建依赖。
 
 ## 兼容性
 
-- 目标 DSH：0.1.x / 0.2.x（SKILL.md 格式为两版通用）
-- 技能无运行时依赖、无 UI 界面、不注入槽位，因此不会因缺少客户端服务而挂起
-- 政策口径截止 2026-11-19；申报表行次、减免代码每年可能微调，SKILL.md 内已注明「以当期表样为准」
+- 目标 DSH：0.2.1 — 0.2.x（package.json `engines.dsh` 声明）
+- **dsh-go（Android 客户端）适配**：六个 `tax_*` 工具都声明了 `output.presentationMeta`，在 dsh-go 里会把测算结果画成原生工具卡（税额概览、勾稽差异、底稿/报告、导入导出）。工具卡无按钮、不占插槽，SSH/远控主机也能显示；桌面 DSH 与网页版读到的是通用卡，行为不变。
+- 运行时零依赖：不引入任何第三方包，面板只 `require("react")`；工具卡自己手写 JSON 视图，不依赖 `@dsh-go/plugin-kit`
+- 不联网、不引 CDN、不用外部图标
+- 面板数据只存本机 localStorage
 
-## 边界
+## v2.1.0 更新
 
-不出鉴证意见、不签字、不代持纳税人身份提交申报；事实触及虚开（刑法 205 条）或逃税（201 条）时停止税负优化讨论，转执业税务师与刑事律师。
+相对 v2.0.0：修复房产税六税两费减半与按季分摊、印花税只认合同列明税额、跨期结转不再复制本期收入合同、勾稽假高危与影响额口径、简报移除给模型的指令、新建期间继承客户级信息；补齐六个工具的 `output` 契约（DSH 0.2.2+ 注册必填）并适配 dsh-go 原生工具卡。政策口径数据未改动。
+
+## 口径与边界
+
+- 政策口径截止 **2026-11-19**。申报表行次、减免性质代码每年可能微调，**以当期表样为准**。
+- 中间计算全精度，只在输出时取到分——中途取整的误差会一路带进汇算。
+- 每条结论挂文号；拿不准的标 ⚠️，不假装确定。
+- 不出鉴证意见、不签字、不代持纳税人身份提交申报。
+- 事实触及虚开（刑法 205 条）或逃税（201 条）时，停止税负优化讨论，转执业税务师与刑事律师。
+
+## 数据与隐私
+
+- 客户档案、期间录入、复核记录都只存在**本机浏览器 localStorage**，不上传任何第三方服务器。
+- **「复制简报」会把客户的收入、工资、税负发进对话（即交给模型）**。发之前确认你已获得客户授权——工具不替你判断该不该发。
+- 清空浏览器数据会同时清掉客户档案，无法找回。重要数据请用「导出工作簿」另存。
 
 ## 来源
 
-由 WorkBuddy 专家「税衡 / TaxScale」v1.3.0 迁移。原始包在：
-`~/.workbuddy/plugins/marketplaces/my-experts/plugins/taxscale/`
+v1.x 由 WorkBuddy 专家「税衡 / TaxScale」v1.3.0 迁移。v2.0.0 的引擎、面板与工具为新增，v2.1.0 修复可用性测试反馈并适配 dsh-go。

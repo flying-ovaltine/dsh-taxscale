@@ -70,9 +70,12 @@ test('references 与 templates 都随包存在', () => {
   }
 })
 
-test('缺 skills 服务时只告警，不抛错', () => {
+test('缺 tools / skills 服务时只告警，不抛错', () => {
   const warnings = []
   const ctx = { logger: { warn(message) { warnings.push(message) } }, on() {} }
   assert.doesNotThrow(() => plugin.apply(ctx))
-  assert.equal(warnings.length, 1)
+  // v2.1.0 同时注册 6 个工具与 3 个技能，两个服务都缺时各告警一次
+  assert.ok(warnings.length >= 1, '缺服务时应至少告警一次')
+  assert.ok(warnings.some((w) => w.includes('tools')), '应提示缺 tools 服务')
+  assert.ok(warnings.some((w) => w.includes('skills')), '应提示缺 skills 服务')
 })

@@ -1,12 +1,12 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "dsh-taxscale",
-  "version": "1.3.0",
-  "description": "Thirty-year tax director: statement forensics, voucher review, tax computation and filing for Chinese enterprise and individual tax.",
+  "version": "2.1.0",
+  "description": "Tax workbench for Chinese enterprise and individual tax: computation across nine taxes with citations, statement reconciliation, worksheet and compliance reports.",
   "author": {
     "name": "WorkBuddy",
     "email": "support@workbuddy.cn"
   },
   "license": "MIT",
-  "keywords": ["tax", "finance", "compliance", "accounting", "财税"]
+  "keywords": ["tax", "finance", "compliance", "accounting", "workbench", "财税"]
 }

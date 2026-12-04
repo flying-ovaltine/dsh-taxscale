@@ -1,7 +1,7 @@
 {
   "name": "dsh-taxscale",
-  "version": "1.4.0",
-  "description": "税衡 · 税务总监 — 企业财税合规检测、单据审核、报税测算与填报（三个 Agent Skill）",
+  "version": "2.1.0",
+  "description": "税衡 · 财税师工作台 — 录项目收入、实时算税、三表勾稽、出测算底稿与检测报告（面板 + 6 个工具 + 3 个技能）",
   "type": "module",
   "main": "index.js",
   "license": "MIT",
@@ -13,27 +13,52 @@
     "tax",
     "tax-compliance",
     "tax-filing",
+    "tax-workbench",
     "accounting",
     "finance",
     "财税",
-    "税务"
+    "税务",
+    "报税"
   ],
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client/index.js",
+    "./engine": "./engine/index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./assets/icon.svg",
+    "./package.json": "./package.json"
+  },
   "files": [
     "index.js",
     "cordis.patch.yml",
+    "engine/",
+    "client/",
     "skills/",
+    "locale/",
+    "docs/",
     "plugin.json",
     "README.md",
-    "assets",
-    "icon.png"
+    "assets"
   ],
   "dsh": {
     "manifestVersion": 1,
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web"
     }
   },
   "engines": {
-    "node": "^22.19.0 || >=24.0.0"
+    "node": "^22.19.0 || >=24.0.0",
+    "dsh": ">=0.2.1 <0.3.0-0"
+  },
+  "icon": "assets/icon.svg",
+  "scripts": {
+    "build": "node scripts/build-client.mjs",
+    "test": "node scripts/build-client.mjs && node --test test/*.test.mjs",
+    "test:engine": "node --test test/engine.test.mjs",
+    "test:xlsx": "node --test test/xlsx.test.mjs",
+    "test:client": "node scripts/build-client.mjs && node --test test/client.test.mjs"
   }
 }
