@@ -15,6 +15,8 @@ import {
   loadReview, saveReview,
 } from './store.js'
 import { TEMPLATES, importWorkbook, parseCsv } from '../engine/import.js'
+import { recognizeFinanceTables } from '../engine/doc-parse.js'
+import { readDocumentBrowser } from './doc-browser.js'
 import { readXlsxBrowser, writeXlsxBrowser } from '../engine/xlsx-browser.js'
 import { buildWorkbookSheets, exportTaxCsv } from '../engine/export.js'
 import { renderBrief, renderReport, renderWorksheet } from '../engine/render.js'
@@ -33,6 +35,8 @@ const LANG = 'zh'
 const t = (key) => DICT[LANG][key] ?? key
 
 let cssInstalled = false
+// 由 apply 注入的 DSH 会话服务（模块级，避免改变 slot 注册形态）
+let hostUiWorkspace = null
 function ensureCss() {
   if (cssInstalled || typeof document === 'undefined') return
   cssInstalled = true
@@ -224,10 +228,12 @@ function Dialog(props) {
 
 function Workbench() {
   ensureCss()
+  const uiWorkspace = hostUiWorkspace
   const [workspace, setWorkspace] = useState(() => loadWorkspace())
   const [tab, setTab] = useState('identity')
   const [toast, setToast] = useState('')
   const [dialog, setDialog] = useState(null)
+  const [aiPrompt, setAiPrompt] = useState('')
   const fileRef = useRef(null)
 
   // 随改随存
@@ -336,35 +342,67 @@ function Workbench() {
     event.target.value = ''
     if (!file) return
     try {
-      let sheets
-      if (/\.csv$/i.test(file.name)) {
+      let imported
+      let sourceCount = 0
+      let docText = ''
+
+      if (/\.pdf$/i.test(file.name)) {
+        // PDF 在 webview 里读不准中文编码/扫描件，明确引导走对话工具
+        setDialog({
+          mode: 'info',
+          title: 'PDF 请用对话工具读取',
+          message: '网页面板无法可靠解析 PDF 的中文编码与扫描件。请在对话里说「用 tax_read 读这个 PDF」，把路径给我，正文与表格都能抽出来。',
+          confirmLabel: '知道了',
+          onOk: () => {},
+        })
+        return
+      } else if (/\.csv$/i.test(file.name)) {
         const text = await file.text()
         const table = parseCsv(text)
-        sheets = [{ name: 'CSV', rows: [table.header, ...table.rows.map((row) => table.header.map((key) => row[key] ?? ''))] }]
+        const sheets = [{ name: 'CSV', rows: [table.header, ...table.rows.map((row) => table.header.map((key) => row[key] ?? ''))] }]
+        const guessed = recognizeFinanceTables([sheets[0].rows], importWorkbook)
+        imported = { patch: guessed.patch, warnings: guessed.note ? [guessed.note] : [] }
+        sourceCount = 1
       } else if (/\.xlsx$/i.test(file.name)) {
         const bytes = new Uint8Array(await file.arrayBuffer())
         const parsed = await readXlsxBrowser(bytes)
-        sheets = parsed.sheets
+        imported = importWorkbook(parsed.sheets)
+        sourceCount = parsed.sheets.length
+      } else if (/\.(docx|md|txt)$/i.test(file.name)) {
+        const doc = await readDocumentBrowser(file)
+        imported = { patch: doc.patch || { revenue: {}, stamps: [], statements: {} }, warnings: doc.warnings }
+        sourceCount = doc.tables.length
+        docText = doc.text
       } else {
-        flash('只认 .xlsx 与 .csv')
+        flash('支持 .xlsx / .csv / .docx / .md / .txt；PDF 请用对话工具')
         return
       }
 
-      const imported = importWorkbook(sheets)
+      const patch = imported.patch || {}
       mutateActiveProfile((profileCopy) => {
-        profileCopy.revenue.items = [...(profileCopy.revenue.items || []), ...(imported.patch.revenue.items || [])]
-        profileCopy.revenue.inputs = [...(profileCopy.revenue.inputs || []), ...(imported.patch.revenue.inputs || [])]
-        profileCopy.stamps = [...(profileCopy.stamps || []), ...(imported.patch.stamps || [])]
-        for (const [group, fields] of Object.entries(imported.patch.statements || {})) {
+        profileCopy.revenue.items = [...(profileCopy.revenue.items || []), ...(patch.revenue?.items || [])]
+        profileCopy.revenue.inputs = [...(profileCopy.revenue.inputs || []), ...(patch.revenue?.inputs || [])]
+        profileCopy.stamps = [...(profileCopy.stamps || []), ...(patch.stamps || [])]
+        for (const [group, fields] of Object.entries(patch.statements || {})) {
           profileCopy.statements[group] = { ...(profileCopy.statements[group] || {}), ...fields }
         }
       })
 
-      const totalRows = (imported.patch.revenue.items || []).length
-        + (imported.patch.revenue.inputs || []).length
-        + (imported.patch.stamps || []).length
-      flash(`读到 ${sheets.length} 张表、${totalRows} 行明细`)
-      if (imported.warnings.length > 0) {
+      const totalRows = (patch.revenue?.items || []).length
+        + (patch.revenue?.inputs || []).length
+        + (patch.stamps || []).length
+      flash(`读到 ${sourceCount} 张表、${totalRows} 行明细`)
+
+      // 文档正文用对话框展示，可全选复制；表格数据已并入当期录入
+      if (docText) {
+        setDialog({
+          mode: 'text',
+          title: `文档正文 · ${file.name}`,
+          message: '正文已抽取（文本框已全选）。其中能识别的财税表格已并入当前期间，请核对。',
+          text: docText.length > 20000 ? `${docText.slice(0, 20000)}\n…（已截断）` : docText,
+          onOk: () => {},
+        })
+      } else if (imported.warnings && imported.warnings.length > 0) {
         setToast(imported.warnings.join('；'))
         setTimeout(() => setToast(''), 6000)
       }
@@ -470,6 +508,37 @@ function Workbench() {
       })
     }
   }, [result])
+
+  /**
+   * AI 复核：把用户的问题 + 本期测算简报预填到一个新会话的草稿里，
+   * 由用户自己按发送。绝不自动发——避免未经确认地调用模型、扣积分。
+   */
+  const onSendToAi = useCallback(() => {
+    const brief = renderBrief(result)
+    const question = String(aiPrompt || '').trim()
+      || '请按 tax-filing 的六步复核这份测算：指出算错的口径、漏算的税种，以及能合规优化的地方。'
+    const prompt = `${question}\n\n—— 以下是本期测算数据 ——\n${brief}`
+    if (!uiWorkspace || typeof uiWorkspace.startSession !== 'function') {
+      // 没有会话服务：降级为复制，让用户手动粘进对话
+      copyText(prompt).then((ok) => flash(ok ? '已复制问题与测算数据，请粘进对话发送' : '复制失败，请手动选择文本'))
+      return
+    }
+    setDialog({
+      mode: 'confirm',
+      title: '发给 AI 复核',
+      message: '会把你的问题和本期测算简报填进一个新会话的草稿里，不会自动发送、不会扣积分。确认后你在对话里按发送即可。',
+      confirmLabel: '确认，填进新会话',
+      onOk: () => {
+        try {
+          uiWorkspace.startSession(undefined, { prompt, whenDraftExists: 'append' })
+          flash('已填进新会话草稿，去对话里按发送')
+        } catch (error) {
+          flash(`发起失败：${error instanceof Error ? error.message : String(error)}，已为你复制文本`)
+          copyText(prompt)
+        }
+      },
+    })
+  }, [result, aiPrompt, uiWorkspace, flash])
 
   const onClear = useCallback(() => {
     setDialog({
@@ -612,6 +681,7 @@ function Workbench() {
     { key: 'tax', label: t('tabTax') },
     { key: 'recon', label: t('tabRecon') },
     { key: 'report', label: t('tabReport') },
+    { key: 'ai', label: t('tabAi') },
   ]
 
   return h('div', { className: 'tx-root' },
@@ -627,7 +697,7 @@ function Workbench() {
         h('input', {
           ref: fileRef,
           type: 'file',
-          accept: '.xlsx,.csv',
+          accept: '.xlsx,.csv,.docx,.md,.txt,.pdf',
           style: { display: 'none' },
           onChange: onPickFile,
         }))),
@@ -672,6 +742,7 @@ function Workbench() {
     tab === 'tax' ? renderTax() : null,
     tab === 'recon' ? renderRecon() : null,
     tab === 'report' ? renderReportTab() : null,
+    tab === 'ai' ? renderAi() : null,
 
     h('div', { className: 'tx-fixed' },
       `${t('fixedLine')}　`,
@@ -1227,6 +1298,41 @@ function Workbench() {
           h('button', { type: 'button', className: 'tx-danger', onClick: onClear }, t('clear'))),
         h('p', { className: 'tx-hint' }, '数据只存在本机浏览器 localStorage，不上传任何第三方。清空后不可恢复。'))))
   }
+
+  /** ⑥ AI 复核：把问题 + 本期简报填进新会话草稿，用户自己发送。 */
+  function renderAi() {
+    return h('div', null,
+      h('section', { className: 'tx-card' },
+        h('header', null, h('h2', null, 'AI 复核')),
+        h('p', { className: 'tx-hint', style: { marginBottom: 10 } },
+          '把本期测算交给 AI 复核。这里只把问题和数据填进一个新会话的草稿，不会自动发送——你在对话里确认后再按发送，积分由你掌控。'),
+        h('label', { className: 'tx-field', style: { marginBottom: 10 } },
+          h('span', null, '你想问什么'),
+          h('textarea', {
+            value: aiPrompt,
+            placeholder: '例如：帮我核一遍房产税的减半和按季分摊对不对，还有没有漏掉的税种？',
+            style: { minHeight: 120 },
+            onChange: (event) => setAiPrompt(event.target.value),
+          })),
+        h('div', { className: 'tx-actions' },
+          h('button', { type: 'button', className: 'tx-primary', onClick: onSendToAi }, '发给 AI 复核（新会话）'),
+          h('button', {
+            type: 'button',
+            onClick: () => {
+              const text = `${aiPrompt || '请复核本期测算'}\n\n${renderBrief(result)}`
+              copyText(text).then((ok) => flash(ok ? '已复制，粘进对话发送' : '复制失败'))
+            },
+          }, '复制问题与数据')),
+        h('p', { className: 'tx-hint', style: { marginTop: 10 } },
+          uiWorkspace
+            ? '会话服务可用：点第一个按钮会新开会话并预填，你按发送即可。'
+            : '当前没有会话服务，只能用「复制问题与数据」手动粘进对话。')),
+
+      h('section', { className: 'tx-card' },
+        h('header', null, h('h2', null, '本期将一起发给 AI 的数据')),
+        h('pre', { className: 'tx-raw', style: { maxHeight: 360 } }, renderBrief(result)),
+        h('p', { className: 'tx-hint' }, '上面是即将随问题一起填入草稿的测算简报。发送前可以在对话里删掉不想给模型的部分。')))
+  }
 }
 
 /* ────────────────────────── 复核表单 ────────────────────────── */
@@ -1273,6 +1379,9 @@ function ReviewForm(props) {
 const inject = ['slots']
 
 function apply(ctx) {
+  // uiWorkspace 是 DSH core client 服务：startSession 把 prompt 预填到新会话草稿，
+  // 由用户自己按发送——不擅自调用模型、不扣积分。取不到时面板的 AI 页会降级为"复制文本"。
+  hostUiWorkspace = ctx.uiWorkspace
   ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: PLUGIN_ID }, Workbench))
   ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
     name: 'sidebar.panellist',

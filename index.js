@@ -20,6 +20,7 @@ import { readTable } from './engine/xlsx.js'
 import { importWorkbook, parseCsv } from './engine/import.js'
 import { fmt, pct } from './engine/util.js'
 import { buildToolOutputs } from './engine/tool-output.js'
+import { readDocument, summarizeDocument, SUPPORTED as DOC_FORMATS } from './engine/doc-read.js'
 
 export const name = 'dsh-taxscale'
 
@@ -572,6 +573,48 @@ function buildTaxTools() {
           writeFileSync(target, exportWorkbook(result))
         }
         return { path: target, format, totals: result.totals }
+      },
+    },
+    {
+      name: 'tax_read',
+      description: '自动读取本地 PDF / Word(docx) / Excel(xlsx,csv) / Markdown(txt) 文档，抽取正文文字与表格，并从表格里尽力识别财税数据（收入、三表科目、进项、合同）。PDF 只支持文本型，扫描件需 OCR；识别不出的如实报出，不猜数。中文：读一份文档，把里面的文字和财税表格抽出来。',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: '本地文件路径，相对会话工作目录或绝对路径。' },
+          mode: {
+            type: 'string',
+            enum: ['all', 'text', 'finance'],
+            description: 'all=正文+表格+财税识别（默认）；text=只要正文与表格；finance=只要财税数据。',
+          },
+          maxChars: { type: 'number', description: '正文最多返回多少字，默认 20000，防止长文档灌爆上下文。' },
+        },
+        required: ['path'],
+      },
+      async execute(rawArgs, exec) {
+        const args = asRecord(rawArgs)
+        const target = resolvePath(args.path, exec)
+        if (!target) throw new Error('请提供 path')
+        const doc = await readDocument(target)
+        const mode = args.mode === 'text' || args.mode === 'finance' ? args.mode : 'all'
+        const maxChars = Number.isFinite(args.maxChars) && args.maxChars > 0 ? Math.floor(args.maxChars) : 20000
+        const text = doc.text.length > maxChars ? `${doc.text.slice(0, maxChars)}\n…（已截断，共 ${doc.text.length} 字）` : doc.text
+        const out = {
+          path: target,
+          kind: doc.kind,
+          text: mode === 'finance' ? '' : text,
+          truncated: doc.text.length > maxChars,
+          tables: mode === 'finance' ? [] : doc.tables.slice(0, 20),
+          tableCount: doc.tables.length,
+          finance: mode === 'text' ? null : (doc.finance || (doc.imported ? {
+            patch: doc.imported.patch,
+            recognized: (doc.workbook || []).length - (doc.imported.unknownSheets || []).length,
+            unknown: doc.imported.unknownSheets,
+          } : null)),
+          warnings: doc.warnings,
+          summary: summarizeDocument(doc),
+        }
+        return out
       },
     },
   ]

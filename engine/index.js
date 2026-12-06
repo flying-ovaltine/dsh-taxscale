@@ -483,7 +483,7 @@ function collectReliefs(identity, vat, halve, payroll) {
   if (identity.taxpayer === 'small') {
     list.push({
       name: '小规模减按 1%',
-      note: '3% 征收率减按 1%，执行至 2027-12-31（财政部 税务总局公告 2023 年第 19 号）',
+      note: '3% 征收率减按 1%，执行至 2027-12-31（财政部 税务总局公告 2026 年第 10 号第三条第（三）部分第 6 点，承接 2023 年第 19 号）',
       risk: '',
     })
     list.push({

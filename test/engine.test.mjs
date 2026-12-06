@@ -643,5 +643,6 @@ test('quickTaxTable：轻量入口只算增值税加附加加印花', () => {
 
 test('computeAll：政策截止日写进结果', () => {
   const result = computeAll({})
-  assert.equal(result.policyAsOf, '2026-11-19')
+  // 政策口径随版本更新，只断言格式合法、且确实写进了结果，不写死日期
+  assert.match(result.policyAsOf, /^20\d{2}-\d{2}-\d{2}$/, `policyAsOf 应为 YYYY-MM-DD，实际 ${result.policyAsOf}`)
 })

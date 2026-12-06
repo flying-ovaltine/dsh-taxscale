@@ -30,7 +30,7 @@
  */
 
 /** 政策口径截止日。改这个日子，等于宣布整套引擎按哪天复核过。 */
-const POLICY_AS_OF = '2026-11-19'
+const POLICY_AS_OF = '2026-12-04'
 
 /** 四舍五入到分（half-up，避开 -0 和浮点尾巴）。 */
 function round2(value) {
@@ -125,11 +125,15 @@ const DOC = {
   vatLaw: '《中华人民共和国增值税法》（主席令第四十一号，2026-01-01 施行）',
   vatReg: '《增值税法实施条例》（国务院令第826号）',
   vatNotice10: '财政部 税务总局公告 2026 年第 10 号（增值税法施行后优惠政策衔接）',
-  smallReduced: '财政部 税务总局公告 2023 年第 19 号（小规模减按 1%，至 2027-12-31）',
-  smallReduced2027: '财政部 税务总局公告 2023 年第 19 号 ✅ 执行至 2027-12-31',
+  // 2026-01-01 起小规模优惠按 2026 年第 10 号公告执行（承接 2023 年第 19 号，实体口径与到期日不变）。
+  // 条款号"第三条第（三）部分第 6 点"来自国家税务总局公告 2026 年第 4 号第四条。
+  smallReduced: '财政部 税务总局公告 2026 年第 10 号第三条第（三）部分第 6 点（小规模 3% 减按 1%，承接 2023 年第 19 号，至 2027-12-31）',
+  smallReduced2027: '财政部 税务总局公告 2026 年第 10 号第三条第（三）部分第 6 点 ✅ 小规模 3% 减按 1%，执行至 2027-12-31',
   vatThreshold: '财政部 税务总局公告 2026 年第 10 号第一条（起征点：月 10 万 / 季 30 万）',
-  mixedSale: '财政部 税务总局公告 2026 年第 13 号第三条第（二）项',
-  vatFilingCycle: '国家税务总局公告 2023 年第 1 号（申报期一个会计年度内不得变更）',
+  mixedSale: '财政部 税务总局公告 2026 年第 13 号《关于增值税进项税额抵扣等有关事项的公告》第三条第（二）项（一项应税交易涉及两个以上税率·货物安装从货物税率）',
+  // 原依据国家税务总局公告 2023 年第 1 号已自 2026-01-01 废止（国家税务总局公告 2026 年第 4 号第五条）。
+  // "一个会计年度内不得变更"的现行文号依据未核实，降级为提示，不用于税额计算、不编造新依据。
+  vatFilingCycle: '⚠️ 申报期一个会计年度内不得变更：原依据（国家税务总局公告 2023 年第 1 号）已自 2026-01-01 废止（国家税务总局公告 2026 年第 4 号第五条），现行文号依据未核实，仅作提示、以主管税务机关口径为准',
   surcharge: '《城市维护建设税法》《征收教育费附加的暂行规定》',
   sixTaxTwoFee: '财政部 税务总局公告 2023 年第 12 号（六税两费减半，至 2027-12-31）',
   stampLaw: '《中华人民共和国印花税法》（2022-07-01 施行）第五条（计税依据不含列明增值税款）',
@@ -145,6 +149,9 @@ const DOC = {
   landUseTax: '《中华人民共和国城镇土地使用税暂行条例》',
   lat: '《中华人民共和国土地增值税暂行条例》及实施细则',
   consumptionTax: '《中华人民共和国消费税暂行条例》及现行税率表',
+  // 申报表操作层面：影响填报栏次与表样，不改变测算引擎的税额口径。
+  vatReturnFormAdjust: '国家税务总局公告 2026 年第 6 号（调整增值税纳税申报有关事项：「加工修理修配劳务」改按「加工修理修配服务」口径填报）',
+  vatReturnFormNew: '国家税务总局公告 2026 年第 24 号（新《增值税及附加税费申报表》，2027-01-01 起施行，统一一般/小规模表样）',
 }
 
 /** 增值税税率表（一般纳税人）。 */
@@ -3178,7 +3185,7 @@ function collectReliefs(identity, vat, halve, payroll) {
   if (identity.taxpayer === 'small') {
     list.push({
       name: '小规模减按 1%',
-      note: '3% 征收率减按 1%，执行至 2027-12-31（财政部 税务总局公告 2023 年第 19 号）',
+      note: '3% 征收率减按 1%，执行至 2027-12-31（财政部 税务总局公告 2026 年第 10 号第三条第（三）部分第 6 点，承接 2023 年第 19 号）',
       risk: '',
     })
     list.push({
@@ -4409,6 +4416,53 @@ function normalizeHeader(text) {
     .replace(/元$/, '')
 }
 
+/** 科目名专用归一化：在 normalizeHeader 基础上再剥掉"合计/本期数"等尾部修饰。 */
+function normalizeSubject(text) {
+  return normalizeHeader(text).replace(/(合计|总计|总额|本期数|本期|期末数|期末|年初数|年初|上期|数)$/g, '')
+}
+
+/**
+ * 科目名 → 内部字段，带模糊：先精确，再去后缀精确，再双向包含。
+ * 财务软件导出的科目名常带"其中:"/"—"前缀或"本期数"后缀，死板的精确匹配会漏。
+ */
+function matchField(item, map) {
+  const key = normalizeSubject(item)
+  if (!key) return null
+  if (map[key]) return map[key]
+  // 双向包含：map 的键是"营业收入"，item 是"营业收入本期数"→ 命中
+  for (const [name, field] of Object.entries(map)) {
+    const nk = normalizeSubject(name)
+    if (nk.length >= 2 && (key.includes(nk) || nk.includes(key))) return field
+  }
+  return null
+}
+
+/**
+ * 按表头与前几行内容猜表类型：表名不规范时的兜底。
+ * 返回 'revenue'|'input'|'stamp'|'balance'|'income'|'cashflow'|null
+ */
+function detectTableType(table) {
+  const header = (table.header || []).map(normalizeHeader).join(' ')
+  // rows 可能是 object[]（tableToObject 后）或 string[][]，两种都取到单元格值
+  const sample = (table.rows || []).slice(0, 8).map((row) =>
+    (row && typeof row === 'object' && !Array.isArray(row) ? Object.values(row) : row)
+  ).flat().map((cell) => normalizeHeader(cell)).join(' ')
+  const all = `${header} ${sample}`
+  const has = (...words) => words.some((word) => all.includes(normalizeHeader(word)))
+
+  // 三表先判：它们的首列是科目名，特征词明确
+  if (has('资产总计', '负债合计', '所有者权益', '资产合计', '试算平衡')) return 'balance'
+  if (has('营业利润', '利润总额', '净利润', '营业成本')) return 'income'
+  if (has('现金及现金等价物', '现金净增加额', '现金流量')) return 'cashflow'
+  // 明细表
+  if (has('不得抵扣', '进项税额', '采购')) return 'input'
+  if (has('合同金额', '印花税', '税目')) return 'stamp'
+  if (has('征收率', '含税', '专票', '开票金额')) return 'revenue'
+  // 收入表最宽松：有"项目名称+金额"或表头含"金额/销售额"
+  if (has('项目名称', '销售额', '收入')) return 'revenue'
+  return null
+}
+
 /**
  * 找到表头行里对应的列索引。
  * 接受多个候选写法（同义列名），先精确、再包含，最后再看是否有一方包含另一方。
@@ -4559,7 +4613,7 @@ function parseBalanceTable(table) {
     const item = String(itemCol >= 0 ? row[header[itemCol]] : '').trim()
     const value = pos(valueCol >= 0 ? row[header[valueCol]] : 0)
     if (!item) continue
-    const field = BALANCE_MAP[normalizeHeader(item)]
+    const field = matchField(item, BALANCE_MAP)
     if (field) out[field] = round2(value)
     else unknown.push(item)
   }
@@ -4584,7 +4638,7 @@ function parseIncomeTable(table) {
     const item = String(itemCol >= 0 ? row[header[itemCol]] : '').trim()
     const value = num(valueCol >= 0 ? row[header[valueCol]] : 0)
     if (!item) continue
-    const field = INCOME_MAP[normalizeHeader(item)]
+    const field = matchField(item, INCOME_MAP)
     if (field) out[field] = round2(value)
     else unknown.push(item)
   }
@@ -4602,7 +4656,7 @@ function parseCashflowTable(table) {
     const item = String(itemCol >= 0 ? row[header[itemCol]] : '').trim()
     const value = num(valueCol >= 0 ? row[header[valueCol]] : 0)
     if (!item) continue
-    const field = CASHFLOW_MAP[normalizeHeader(item)]
+    const field = matchField(item, CASHFLOW_MAP)
     if (field) out[field] = round2(value)
   }
   return { cashflow: out, warnings: [], valueCol }
@@ -4621,27 +4675,37 @@ function importWorkbook(sheets) {
     const table = tableToObject(sheet)
     const name = String(sheet.name || '')
 
-    if (/收入|销售|开票|销项/.test(name)) {
+    // 先按表名认；表名不规范（Sheet1/表1/我的数据）时按表头与内容兜底猜。
+    let type = null
+    if (/收入|销售|开票|销项/.test(name)) type = 'revenue'
+    else if (/进项|采购/.test(name)) type = 'input'
+    else if (/合同|印花/.test(name)) type = 'stamp'
+    else if (/资产负债|试算平衡|资产/.test(name)) type = 'balance'
+    else if (/利润|损益/.test(name)) type = 'income'
+    else if (/现金流量|现金/.test(name)) type = 'cashflow'
+    else type = detectTableType(table)
+
+    if (type === 'revenue') {
       const parsed = parseRevenueTable(table)
       patch.revenue.items = [...(patch.revenue.items || []), ...parsed.items]
       warnings.push(...parsed.warnings)
-    } else if (/进项|采购|成本/.test(name)) {
+    } else if (type === 'input') {
       const parsed = parseInputTable(table)
       patch.revenue.inputs = [...(patch.revenue.inputs || []), ...parsed.inputs]
       warnings.push(...parsed.warnings)
-    } else if (/合同|印花/.test(name)) {
+    } else if (type === 'stamp') {
       const parsed = parseStampTable(table)
       patch.stamps = [...patch.stamps, ...parsed.stamps]
       warnings.push(...parsed.warnings)
-    } else if (/资产负债|试算平衡|资产/.test(name)) {
+    } else if (type === 'balance') {
       const parsed = parseBalanceTable(table)
       patch.statements.balance = { ...(patch.statements.balance || {}), ...parsed.balance }
       warnings.push(...parsed.warnings)
-    } else if (/利润|损益/.test(name)) {
+    } else if (type === 'income') {
       const parsed = parseIncomeTable(table)
       patch.statements.income = { ...(patch.statements.income || {}), ...parsed.income }
       warnings.push(...parsed.warnings)
-    } else if (/现金流量|现金/.test(name)) {
+    } else if (type === 'cashflow') {
       const parsed = parseCashflowTable(table)
       patch.statements.cashflow = { ...(patch.statements.cashflow || {}), ...parsed.cashflow }
       warnings.push(...parsed.warnings)
@@ -4720,6 +4784,260 @@ function parseCsv(text) {
   return { header, rows: objects }
 }
 
+/* ── engine/doc-parse.js ── */
+/**
+ * 文档抽取的纯逻辑层：docx / pdf / markdown 的文本与表格抽取。
+ *
+ * 约束：**不猜数字**。这是财税工具，抽取出来的内容给人/Agent 看，
+ * 但绝不把不确定的 OCR/编码结果当成可计算的财税数据。读不准就说读不准。
+ *
+ * 这一层不依赖 node:zlib 也不依赖浏览器 API——解压通过 inflate(raw) 回调注入：
+ *   Node 侧传 inflateRawSync，浏览器侧传 DecompressionStream 版（见 doc-browser.js）。
+ * 与 xlsx 的分层一致：XML/ZIP 布局只有一份代码。
+ */
+
+
+/** 从 ZIP bytes 里取一个条目的文本；entry.method!==0 时调用注入的 inflate（可同步可异步）。 */
+async function zipEntryText(entries, name, inflate) {
+  const entry = entries.find((item) => item.name === name)
+  if (!entry) return null
+  let bytes = entry.raw
+  if (entry.method !== 0) {
+    if (typeof inflate !== 'function') throw new Error('该 docx 条目已压缩，但当前环境没有注入解压器')
+    bytes = await inflate(bytes)
+  }
+  return new TextDecoder('utf-8').decode(bytes)
+}
+
+/* ────────────────────────── DOCX ────────────────────────── */
+
+function xmlUnescape(text) {
+  return String(text)
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_m, d) => String.fromCodePoint(Number(d)))
+    .replace(/&#x([0-9a-f]+);/gi, (_m, h) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&amp;/g, '&')
+}
+
+/** 把一段 w:txbxContent/w:p 的 XML 抽成纯文本（只取 w:t，跳过 w:instrText 等）。 */
+function docxParagraphText(xml) {
+  const parts = []
+  const re = /<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g
+  let m
+  while ((m = re.exec(xml)) !== null) parts.push(xmlUnescape(m[1]))
+  return parts.join('').replace(/\s+/g, ' ').trim()
+}
+
+/** docx 表格：每个 w:tr → 若干 w:tc → cell 文本。 */
+function docxTables(xml) {
+  const tables = []
+  const tableRe = /<w:tbl>([\s\S]*?)<\/w:tbl>/g
+  let tm
+  while ((tm = tableRe.exec(xml)) !== null) {
+    const rows = []
+    const rowRe = /<w:tr(?:\s[^>]*)?>([\s\S]*?)<\/w:tr>/g
+    let rm
+    while ((rm = rowRe.exec(tm[1])) !== null) {
+      const cells = []
+      const cellRe = /<w:tc(?:\s[^>]*)?>([\s\S]*?)<\/w:tc>/g
+      let cm
+      while ((cm = cellRe.exec(rm[1])) !== null) cells.push(docxParagraphText(cm[1]))
+      if (cells.length > 0) rows.push(cells)
+    }
+    if (rows.length > 0) tables.push(rows)
+  }
+  return tables
+}
+
+/** 解析 docx：返回 { text, tables, warnings }。 */
+async function parseDocx(bytes, inflate) {
+  const entries = listZipEntries(bytes)
+  const xml = await zipEntryText(entries, 'word/document.xml', inflate)
+  if (!xml) throw new Error('docx 里没有 word/document.xml，可能不是有效的 Word 文档')
+
+  // 按 w:p 拆段落（表格里的段落也会出现，但主文本流已经覆盖正文顺序）
+  const paragraphs = []
+  const pRe = /<w:p(?:\s[^>]*)?>([\s\S]*?)<\/w:p>/g
+  let pm
+  while ((pm = pRe.exec(xml)) !== null) {
+    const text = docxParagraphText(pm[1])
+    if (text) paragraphs.push(text)
+  }
+  const tables = docxTables(xml)
+  const warnings = []
+  if (paragraphs.length === 0 && tables.length === 0) {
+    warnings.push('文档里没有可提取的文字：可能是纯图片扫描件，需要用 OCR。')
+  }
+  return {
+    text: paragraphs.join('\n'),
+    tables,
+    warnings,
+  }
+}
+
+/* ────────────────────────── Markdown / 纯文本 ────────────────────────── */
+
+/** markdown 原样返回（去掉 BOM、统一换行），保留结构给 Agent 看。 */
+function parseMarkdown(bytes) {
+  let text = new TextDecoder('utf-8').decode(bytes).replace(/^\uFEFF/, '').replace(/\r\n/g, '\n')
+  // markdown 表格即"表格"，抽出来给结构化识别用
+  const tables = []
+  const lines = text.split('\n')
+  let current = []
+  for (const line of lines) {
+    if (/^\s*\|.*\|\s*$/.test(line)) {
+      const cells = line.trim().replace(/^\||\|$/g, '').split('|').map((cell) => cell.trim())
+      const isSeparator = cells.every((cell) => /^[\s:-]+$/.test(cell) && cell.length > 0)
+      if (isSeparator) continue // 分隔行属于当前表，不打断也不当数据
+      current.push(cells)
+    } else if (current.length > 0) {
+      tables.push(current)
+      current = []
+    }
+  }
+  if (current.length > 0) tables.push(current)
+  return { text, tables, warnings: [] }
+}
+
+/* ────────────────────────── PDF ────────────────────────── */
+
+/** PDF 字符串字面量解码：(...) 里的转义 + <hex>。 */
+function decodePdfString(raw) {
+  let s = raw
+  if (/^<[0-9a-fA-F\s]+>$/.test(s)) {
+    const hex = s.slice(1, -1).replace(/\s/g, '')
+    let out = ''
+    for (let i = 0; i + 1 < hex.length; i += 2) out += String.fromCharCode(parseInt(hex.slice(i, i + 2), 16))
+    return out
+  }
+  s = s.replace(/\\([nrtbf()\\])/g, (_m, c) => ({
+    n: '\n', r: '\r', t: '\t', b: '\b', f: '\f', '(': '(', ')': ')', '\\': '\\',
+  }[c] ?? c))
+  s = s.replace(/\\([0-7]{1,3})/g, (_m, o) => String.fromCharCode(parseInt(o, 8)))
+  s = s.replace(/\\\r?\n/g, '')
+  return s
+}
+
+/** 从一个内容流里提取所有 Tj / TJ / ' / " 的文字。 */
+function extractTextOps(stream) {
+  const chunks = []
+  // 字面量字符串 (...) 数组形式 [(A) -250 (B)] TJ
+  const tjArrayRe = /\[((?:[^\]\\]|\\.)*?)\]\s*TJ/g
+  let m
+  while ((m = tjArrayRe.exec(stream)) !== null) {
+    const strRe = /(\((?:[^\\)]|\\.)*\)|<[0-9a-fA-F\s]+>)/g
+    let sm
+    while ((sm = strRe.exec(m[1])) !== null) chunks.push(decodePdfString(sm[1]))
+  }
+  // 单个 Tj / ' / " ：(...) Tj
+  const tjRe = /(\((?:[^\\)]|\\.)*\)|<[0-9a-fA-F\s]+>)\s*(?:Tj|'|\")/g
+  while ((m = tjRe.exec(stream)) !== null) chunks.push(decodePdfString(m[1]))
+  return chunks
+}
+
+/**
+ * 解析 PDF：尽力提取文本型 PDF 的文字。
+ *
+ * 重要边界：PDF 的中文多用 CID 字体 + ToUnicode CMap 映射，扫描件是图片。
+ * 这个轻量提取器只可靠处理" literal/hex 字符串直接编码"的文本（多为拉丁文/数字），
+ * 不解码 CID/CMap。提取结果若几乎全是不可读字符，明确告警，绝不把乱码当数据。
+ */
+async function parsePdf(bytes, inflate) {
+  const warnings = []
+  const streams = []
+  // 字节级扫描 stream...endstream，避免把二进制流 decode→encode 弄坏字节。
+  const needle = (s, from = 0) => {
+    const arr = new TextEncoder().encode(s)
+    for (let i = from; i + arr.length <= bytes.length; i += 1) {
+      let ok = true
+      for (let j = 0; j < arr.length; j += 1) {
+        if (bytes[i + j] !== arr[j]) { ok = false; break }
+      }
+      if (ok) return i
+    }
+    return -1
+  }
+  let pos = 0
+  while (pos < bytes.length) {
+    const start = needle('stream', pos)
+    if (start < 0) break
+    const end = needle('endstream', start + 6)
+    if (end < 0 || end <= start) break
+    let dataStart = start + 6
+    if (bytes[dataStart] === 0x0d) dataStart += 1
+    if (bytes[dataStart] === 0x0a) dataStart += 1
+    let dataEnd = end
+    if (bytes[dataEnd - 1] === 0x0a) dataEnd -= 1
+    if (bytes[dataEnd - 1] === 0x0d) dataEnd -= 1
+    const before = new TextDecoder('latin1').decode(bytes.slice(Math.max(0, start - 400), start))
+    const chunk = bytes.slice(dataStart, dataEnd)
+    if (/\/FlateDecode/.test(before)) {
+      if (typeof inflate !== 'function') {
+        warnings.push('PDF 内容流是压缩的，但当前环境没有解压器，无法提取文字。')
+      } else {
+        try {
+          streams.push(new TextDecoder('latin1').decode(await inflate(chunk)))
+        } catch {
+          warnings.push('PDF 压缩流解压失败，该页文字未能提取。')
+        }
+      }
+    } else {
+      streams.push(new TextDecoder('latin1').decode(chunk))
+    }
+    pos = end + 9
+  }
+
+  const chunks = []
+  for (const stream of streams) chunks.push(...extractTextOps(stream))
+  let text = chunks.join(' ').replace(/\s+/g, ' ').trim()
+
+  // 可读性判断：可读字符（中文/字母/数字/常见标点）占比过低 → 判定为编码不支持
+  const readable = (text.match(/[\u4e00-\u9fa5A-Za-z0-9，。、；：￥¥%.,;:\-()（）/\s]/g) || []).length
+  const ratio = text.length === 0 ? 0 : readable / text.length
+  if (text.length === 0) {
+    warnings.push('没有从 PDF 提取到任何文字。若为扫描件（图片），需要 OCR，本工具不做 OCR。')
+  } else if (ratio < 0.6) {
+    warnings.push('PDF 文字疑似用了 CID/CMap 或特殊字体编码，提取结果可能乱码。请人工核对，不要把这段文本里的数字直接当财税数据。')
+  }
+
+  return { text, tables: [], warnings }
+}
+
+/* ────────────────────────── 财税数据识别 ────────────────────────── */
+
+/**
+ * 从抽取出的表格里认财税数据（复用 import 的解析思路，但只认"能明确对上"的）。
+ * 返回 patch + 未识别提示。不猜、不覆盖——认不出就留给人工。
+ */
+function recognizeFinanceTables(tables, importWorkbook) {
+  if (!Array.isArray(tables) || tables.length === 0) {
+    return { patch: null, recognized: 0, note: '没有可识别的表格结构' }
+  }
+  // importWorkbook 靠 sheet 名字里的关键词判类型。文档里抽出的表没有名字，
+  // 这里按表头/首列里出现的关键词给一个语义名，能对上才认，认不上就原样报出。
+  const sheets = tables.map((rows, index) => {
+    const flat = rows.slice(0, 3).flat().join(' ')
+    let name = `表${index + 1}`
+    // 顺序要紧：利润表/资产负债表里也含"收入/成本"字样，必须先判，
+    // 否则会被当成普通收入明细，把"营业收入/利润总额"变成两条销售收入。
+    if (/资产总计|负债合计|试算平衡|所有者权益/.test(flat)) name = '资产负债表'
+    else if (/营业收入|营业成本|利润总额|净利润|营业利润/.test(flat)) name = '利润表'
+    else if (/现金及现金等价物|现金流量|期末现金/.test(flat)) name = '现金流量表'
+    else if (/进项|采购|不含税金额|不得抵扣/.test(flat)) name = '进项明细'
+    else if (/合同金额|印花|税目/.test(flat)) name = '合同台账'
+    else if (/收入|销售|开票|销项|征收率/.test(flat)) name = '收入明细'
+    return { name, rows }
+  })
+  const imported = importWorkbook(sheets)
+  const recognized = sheets.length - (imported.unknownSheets || []).length
+  return {
+    patch: imported.patch,
+    recognized,
+    unknown: imported.unknownSheets,
+    note: recognized === 0 ? '这些表格的列名没能对上财税模板，请人工核对后再录入。' : '',
+  }
+}
+
 /* ── client/strings.js ── */
 /**
  * 税衡 · 财税师工作台 —— 面板文案与样式。
@@ -4750,6 +5068,7 @@ const DICT = {
     tabTax: '③ 税额表',
     tabRecon: '④ 勾稽验数',
     tabReport: '⑤ 底稿与报告',
+    tabAi: '⑥ AI 复核',
 
     // ① 身份
     companyName: '企业名称',
@@ -4797,7 +5116,7 @@ const DICT = {
     vatSeparated: '已分列增值税',
     vatAmount: '列明的增值税额',
     import: '导入表格',
-    importHint: '支持 xlsx / csv，按工作表名识别：收入明细、进项明细、合同台账、资产负债表、利润表、现金流量表。列名用第一行表头，收入明细认「项目名称/金额/征收率/含税/开专票」，进项明细认「项目名称/不含税金额/税率/不得抵扣额」，三表认「项目/期末余额/年初余额」或「行次/项目/期末余额」。认不出的表会原样报出来，不猜。点「下载模板」拿标准样例。',
+    importHint: '支持 xlsx / csv / docx / md / txt：按表名或表头识别收入明细、进项明细、合同台账、资产负债表、利润表、现金流量表，认出的表格自动并入当期录入，文档正文弹出可复制。列名用第一行表头，认不出的表原样报出、不猜。PDF 请用对话里的 tax_read 工具读取（网页面板读不准 PDF 中文与扫描件）。点「下载模板」拿标准样例。',
     downloadTemplate: '下载模板',
     clear: '清空本次录入',
     clearConfirm: '清空本次全部录入？数据只存在本机浏览器，清掉就没了。',
@@ -5512,6 +5831,69 @@ function prune(object) {
   return out
 }
 
+/* ── client/doc-browser.js ── */
+/**
+ * 面板侧的文档读取（webview）：复用 doc-parse.js 的抽取逻辑，
+ * 解压用浏览器的 DecompressionStream('deflate-raw')。
+ *
+ * 支持 .docx / .md / .txt（面板内联解析）；.xlsx / .csv 仍走原有导入链路；
+ * .pdf 在面板里不解析——PDF 的 CID/CMap 与扫描件在 webview 里读不准，
+ * 明确引导用对话里的 tax_read 工具，避免把乱码当财税数据。
+ */
+
+/** 浏览器版 inflate：deflate-raw → Uint8Array。 */
+async function browserInflate(bytes) {
+  if (typeof DecompressionStream === 'undefined') {
+    throw new Error('当前浏览器不支持解压该文档，请用对话里的 tax_read 工具读取。')
+  }
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'))
+  const buffer = await new Response(stream).arrayBuffer()
+  return new Uint8Array(buffer)
+}
+
+/**
+ * 读一个 File，返回可直接合并进 profile 的结果。
+ * { text, tables, patch, warnings, note }
+ */
+async function readDocumentBrowser(file) {
+  const name = String(file?.name || '')
+  const warnings = []
+
+  if (/\.pdf$/i.test(name)) {
+    return {
+      text: '',
+      tables: [],
+      patch: null,
+      warnings: ['PDF 请在对话里用 tax_read 工具读取：网页面板无法可靠解析 PDF 的中文编码与扫描件。'],
+    }
+  }
+
+  let text = ''
+  let tables = []
+  if (/\.md$/i.test(name) || /\.txt$/i.test(name)) {
+    const parsed = parseMarkdown(new Uint8Array(await file.arrayBuffer()))
+    text = parsed.text
+    tables = parsed.tables
+    warnings.push(...parsed.warnings)
+  } else if (/\.docx$/i.test(name)) {
+    const parsed = await parseDocx(new Uint8Array(await file.arrayBuffer()), browserInflate)
+    text = parsed.text
+    tables = parsed.tables
+    warnings.push(...parsed.warnings)
+  } else {
+    throw new Error('面板内联导入只认 .docx / .md / .txt；Excel 请用 .xlsx/.csv，PDF 请用对话工具。')
+  }
+
+  let patch = null
+  if (tables.length > 0) {
+    const guessed = recognizeFinanceTables(tables, importWorkbook)
+    if (guessed.recognized > 0) patch = guessed.patch
+    if (guessed.note) warnings.push(guessed.note)
+  }
+
+  return { text, tables, patch, warnings }
+}
+
 
 /* ── client/panel.js ── */
 /**
@@ -5533,6 +5915,8 @@ function prune(object) {
 
 
 
+
+
 /**
  * 模块 id = package.json 的 name。这是硬要求：
  * dsh-client-modules 用 packageName 建 boot graph 行，浏览器侧再拿这个 id
@@ -5544,6 +5928,8 @@ const LANG = 'zh'
 const t = (key) => DICT[LANG][key] ?? key
 
 let cssInstalled = false
+// 由 apply 注入的 DSH 会话服务（模块级，避免改变 slot 注册形态）
+let hostUiWorkspace = null
 function ensureCss() {
   if (cssInstalled || typeof document === 'undefined') return
   cssInstalled = true
@@ -5735,10 +6121,12 @@ function Dialog(props) {
 
 function Workbench() {
   ensureCss()
+  const uiWorkspace = hostUiWorkspace
   const [workspace, setWorkspace] = useState(() => loadWorkspace())
   const [tab, setTab] = useState('identity')
   const [toast, setToast] = useState('')
   const [dialog, setDialog] = useState(null)
+  const [aiPrompt, setAiPrompt] = useState('')
   const fileRef = useRef(null)
 
   // 随改随存
@@ -5847,35 +6235,67 @@ function Workbench() {
     event.target.value = ''
     if (!file) return
     try {
-      let sheets
-      if (/\.csv$/i.test(file.name)) {
+      let imported
+      let sourceCount = 0
+      let docText = ''
+
+      if (/\.pdf$/i.test(file.name)) {
+        // PDF 在 webview 里读不准中文编码/扫描件，明确引导走对话工具
+        setDialog({
+          mode: 'info',
+          title: 'PDF 请用对话工具读取',
+          message: '网页面板无法可靠解析 PDF 的中文编码与扫描件。请在对话里说「用 tax_read 读这个 PDF」，把路径给我，正文与表格都能抽出来。',
+          confirmLabel: '知道了',
+          onOk: () => {},
+        })
+        return
+      } else if (/\.csv$/i.test(file.name)) {
         const text = await file.text()
         const table = parseCsv(text)
-        sheets = [{ name: 'CSV', rows: [table.header, ...table.rows.map((row) => table.header.map((key) => row[key] ?? ''))] }]
+        const sheets = [{ name: 'CSV', rows: [table.header, ...table.rows.map((row) => table.header.map((key) => row[key] ?? ''))] }]
+        const guessed = recognizeFinanceTables([sheets[0].rows], importWorkbook)
+        imported = { patch: guessed.patch, warnings: guessed.note ? [guessed.note] : [] }
+        sourceCount = 1
       } else if (/\.xlsx$/i.test(file.name)) {
         const bytes = new Uint8Array(await file.arrayBuffer())
         const parsed = await readXlsxBrowser(bytes)
-        sheets = parsed.sheets
+        imported = importWorkbook(parsed.sheets)
+        sourceCount = parsed.sheets.length
+      } else if (/\.(docx|md|txt)$/i.test(file.name)) {
+        const doc = await readDocumentBrowser(file)
+        imported = { patch: doc.patch || { revenue: {}, stamps: [], statements: {} }, warnings: doc.warnings }
+        sourceCount = doc.tables.length
+        docText = doc.text
       } else {
-        flash('只认 .xlsx 与 .csv')
+        flash('支持 .xlsx / .csv / .docx / .md / .txt；PDF 请用对话工具')
         return
       }
 
-      const imported = importWorkbook(sheets)
+      const patch = imported.patch || {}
       mutateActiveProfile((profileCopy) => {
-        profileCopy.revenue.items = [...(profileCopy.revenue.items || []), ...(imported.patch.revenue.items || [])]
-        profileCopy.revenue.inputs = [...(profileCopy.revenue.inputs || []), ...(imported.patch.revenue.inputs || [])]
-        profileCopy.stamps = [...(profileCopy.stamps || []), ...(imported.patch.stamps || [])]
-        for (const [group, fields] of Object.entries(imported.patch.statements || {})) {
+        profileCopy.revenue.items = [...(profileCopy.revenue.items || []), ...(patch.revenue?.items || [])]
+        profileCopy.revenue.inputs = [...(profileCopy.revenue.inputs || []), ...(patch.revenue?.inputs || [])]
+        profileCopy.stamps = [...(profileCopy.stamps || []), ...(patch.stamps || [])]
+        for (const [group, fields] of Object.entries(patch.statements || {})) {
           profileCopy.statements[group] = { ...(profileCopy.statements[group] || {}), ...fields }
         }
       })
 
-      const totalRows = (imported.patch.revenue.items || []).length
-        + (imported.patch.revenue.inputs || []).length
-        + (imported.patch.stamps || []).length
-      flash(`读到 ${sheets.length} 张表、${totalRows} 行明细`)
-      if (imported.warnings.length > 0) {
+      const totalRows = (patch.revenue?.items || []).length
+        + (patch.revenue?.inputs || []).length
+        + (patch.stamps || []).length
+      flash(`读到 ${sourceCount} 张表、${totalRows} 行明细`)
+
+      // 文档正文用对话框展示，可全选复制；表格数据已并入当期录入
+      if (docText) {
+        setDialog({
+          mode: 'text',
+          title: `文档正文 · ${file.name}`,
+          message: '正文已抽取（文本框已全选）。其中能识别的财税表格已并入当前期间，请核对。',
+          text: docText.length > 20000 ? `${docText.slice(0, 20000)}\n…（已截断）` : docText,
+          onOk: () => {},
+        })
+      } else if (imported.warnings && imported.warnings.length > 0) {
         setToast(imported.warnings.join('；'))
         setTimeout(() => setToast(''), 6000)
       }
@@ -5981,6 +6401,37 @@ function Workbench() {
       })
     }
   }, [result])
+
+  /**
+   * AI 复核：把用户的问题 + 本期测算简报预填到一个新会话的草稿里，
+   * 由用户自己按发送。绝不自动发——避免未经确认地调用模型、扣积分。
+   */
+  const onSendToAi = useCallback(() => {
+    const brief = renderBrief(result)
+    const question = String(aiPrompt || '').trim()
+      || '请按 tax-filing 的六步复核这份测算：指出算错的口径、漏算的税种，以及能合规优化的地方。'
+    const prompt = `${question}\n\n—— 以下是本期测算数据 ——\n${brief}`
+    if (!uiWorkspace || typeof uiWorkspace.startSession !== 'function') {
+      // 没有会话服务：降级为复制，让用户手动粘进对话
+      copyText(prompt).then((ok) => flash(ok ? '已复制问题与测算数据，请粘进对话发送' : '复制失败，请手动选择文本'))
+      return
+    }
+    setDialog({
+      mode: 'confirm',
+      title: '发给 AI 复核',
+      message: '会把你的问题和本期测算简报填进一个新会话的草稿里，不会自动发送、不会扣积分。确认后你在对话里按发送即可。',
+      confirmLabel: '确认，填进新会话',
+      onOk: () => {
+        try {
+          uiWorkspace.startSession(undefined, { prompt, whenDraftExists: 'append' })
+          flash('已填进新会话草稿，去对话里按发送')
+        } catch (error) {
+          flash(`发起失败：${error instanceof Error ? error.message : String(error)}，已为你复制文本`)
+          copyText(prompt)
+        }
+      },
+    })
+  }, [result, aiPrompt, uiWorkspace, flash])
 
   const onClear = useCallback(() => {
     setDialog({
@@ -6123,6 +6574,7 @@ function Workbench() {
     { key: 'tax', label: t('tabTax') },
     { key: 'recon', label: t('tabRecon') },
     { key: 'report', label: t('tabReport') },
+    { key: 'ai', label: t('tabAi') },
   ]
 
   return h('div', { className: 'tx-root' },
@@ -6138,7 +6590,7 @@ function Workbench() {
         h('input', {
           ref: fileRef,
           type: 'file',
-          accept: '.xlsx,.csv',
+          accept: '.xlsx,.csv,.docx,.md,.txt,.pdf',
           style: { display: 'none' },
           onChange: onPickFile,
         }))),
@@ -6183,6 +6635,7 @@ function Workbench() {
     tab === 'tax' ? renderTax() : null,
     tab === 'recon' ? renderRecon() : null,
     tab === 'report' ? renderReportTab() : null,
+    tab === 'ai' ? renderAi() : null,
 
     h('div', { className: 'tx-fixed' },
       `${t('fixedLine')}　`,
@@ -6738,6 +7191,41 @@ function Workbench() {
           h('button', { type: 'button', className: 'tx-danger', onClick: onClear }, t('clear'))),
         h('p', { className: 'tx-hint' }, '数据只存在本机浏览器 localStorage，不上传任何第三方。清空后不可恢复。'))))
   }
+
+  /** ⑥ AI 复核：把问题 + 本期简报填进新会话草稿，用户自己发送。 */
+  function renderAi() {
+    return h('div', null,
+      h('section', { className: 'tx-card' },
+        h('header', null, h('h2', null, 'AI 复核')),
+        h('p', { className: 'tx-hint', style: { marginBottom: 10 } },
+          '把本期测算交给 AI 复核。这里只把问题和数据填进一个新会话的草稿，不会自动发送——你在对话里确认后再按发送，积分由你掌控。'),
+        h('label', { className: 'tx-field', style: { marginBottom: 10 } },
+          h('span', null, '你想问什么'),
+          h('textarea', {
+            value: aiPrompt,
+            placeholder: '例如：帮我核一遍房产税的减半和按季分摊对不对，还有没有漏掉的税种？',
+            style: { minHeight: 120 },
+            onChange: (event) => setAiPrompt(event.target.value),
+          })),
+        h('div', { className: 'tx-actions' },
+          h('button', { type: 'button', className: 'tx-primary', onClick: onSendToAi }, '发给 AI 复核（新会话）'),
+          h('button', {
+            type: 'button',
+            onClick: () => {
+              const text = `${aiPrompt || '请复核本期测算'}\n\n${renderBrief(result)}`
+              copyText(text).then((ok) => flash(ok ? '已复制，粘进对话发送' : '复制失败'))
+            },
+          }, '复制问题与数据')),
+        h('p', { className: 'tx-hint', style: { marginTop: 10 } },
+          uiWorkspace
+            ? '会话服务可用：点第一个按钮会新开会话并预填，你按发送即可。'
+            : '当前没有会话服务，只能用「复制问题与数据」手动粘进对话。')),
+
+      h('section', { className: 'tx-card' },
+        h('header', null, h('h2', null, '本期将一起发给 AI 的数据')),
+        h('pre', { className: 'tx-raw', style: { maxHeight: 360 } }, renderBrief(result)),
+        h('p', { className: 'tx-hint' }, '上面是即将随问题一起填入草稿的测算简报。发送前可以在对话里删掉不想给模型的部分。')))
+  }
 }
 
 /* ────────────────────────── 复核表单 ────────────────────────── */
@@ -6784,6 +7272,9 @@ function ReviewForm(props) {
 const inject = ['slots']
 
 function apply(ctx) {
+  // uiWorkspace 是 DSH core client 服务：startSession 把 prompt 预填到新会话草稿，
+  // 由用户自己按发送——不擅自调用模型、不扣积分。取不到时面板的 AI 页会降级为"复制文本"。
+  hostUiWorkspace = ctx.uiWorkspace
   ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: PLUGIN_ID }, Workbench))
   ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
     name: 'sidebar.panellist',

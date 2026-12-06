@@ -3,8 +3,8 @@
 # 安装后同时得到：
 #   1. 左侧边栏面板「税衡」：录项目收入与身份 → 实时算税额表 → 跑三表勾稽 →
 #      出测算底稿与检测报告，可导出 xlsx / CSV
-#   2. 六个工具：tax_compute / tax_reconcile / tax_worksheet / tax_report /
-#      tax_import / tax_export
+#   2. 七个工具：tax_compute / tax_reconcile / tax_worksheet / tax_report /
+#      tax_import / tax_export / tax_read（读 PDF/Word/Excel/MD）
 #   3. 三个技能：tax-diagnosis（查）/ tax-filing（算）/ tax-review（审）
 #
 # 面板与工具共用同一份 engine/，两边算出来的数一定一致。

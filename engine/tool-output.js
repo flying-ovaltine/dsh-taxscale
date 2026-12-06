@@ -206,7 +206,32 @@ export function exportView(_args, value) {
   return { type: 'stack', title: '文件已导出', children }
 }
 
-/** 为 6 个工具生成 output 契约。key 是工具名。 */
+/** 文档读取卡：格式、字数、表格数、识别到的财税字段、告警。 */
+export function readView(_args, value) {
+  const children = [
+    {
+      type: 'row',
+      children: [
+        metric('格式', String(value?.kind ?? '—').toUpperCase(), 'info'),
+        metric('正文', value?.text ? `${value.text.length} 字` : '—'),
+        metric('表格', value?.tableCount ?? 0),
+      ],
+    },
+    { type: 'keyValue', items: [['文件', String(value?.path ?? '—')]] },
+  ]
+  if (value?.finance) {
+    const statements = value.finance.patch?.statements || {}
+    const groups = Object.keys(statements)
+    children.push({ type: 'text', text: groups.length > 0 ? `识别到财税字段：${groups.join('、')}` : '未识别到可直接填入的财税字段' })
+  }
+  if (value?.text) children.push({ type: 'text', text: String(value.text).slice(0, 1500) })
+  for (const note of (value?.warnings || []).slice(0, 3)) {
+    children.push({ type: 'callout', text: String(note), tone: 'warn' })
+  }
+  return { type: 'stack', title: '文档已读取', children }
+}
+
+/** 为各工具生成 output 契约。key 是工具名。 */
 export function buildToolOutputs() {
   return {
     tax_compute: {
@@ -240,6 +265,11 @@ export function buildToolOutputs() {
       schema: OUTPUT_SCHEMA,
       render: makeRender(),
       presentationMeta: toolCard(exportView),
+    },
+    tax_read: {
+      schema: OUTPUT_SCHEMA,
+      render: makeRender(),
+      presentationMeta: toolCard(readView),
     },
   }
 }

@@ -1,7 +1,7 @@
 {
   "name": "dsh-taxscale",
-  "version": "2.1.0",
-  "description": "税衡 · 财税师工作台 — 录项目收入、实时算税、三表勾稽、出测算底稿与检测报告（面板 + 6 个工具 + 3 个技能）",
+  "version": "2.4.0",
+  "description": "税衡 · 财税师工作台 — 录项目收入、实时算税、三表勾稽、出底稿与检测报告，自动读取 PDF/Word/Excel/MD（模糊识别列名表名），面板内置 AI 复核（面板 + 7 个工具 + 3 个技能）",
   "type": "module",
   "main": "index.js",
   "license": "MIT",

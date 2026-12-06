@@ -103,6 +103,53 @@ function normalizeHeader(text) {
     .replace(/元$/, '')
 }
 
+/** 科目名专用归一化：在 normalizeHeader 基础上再剥掉"合计/本期数"等尾部修饰。 */
+function normalizeSubject(text) {
+  return normalizeHeader(text).replace(/(合计|总计|总额|本期数|本期|期末数|期末|年初数|年初|上期|数)$/g, '')
+}
+
+/**
+ * 科目名 → 内部字段，带模糊：先精确，再去后缀精确，再双向包含。
+ * 财务软件导出的科目名常带"其中:"/"—"前缀或"本期数"后缀，死板的精确匹配会漏。
+ */
+function matchField(item, map) {
+  const key = normalizeSubject(item)
+  if (!key) return null
+  if (map[key]) return map[key]
+  // 双向包含：map 的键是"营业收入"，item 是"营业收入本期数"→ 命中
+  for (const [name, field] of Object.entries(map)) {
+    const nk = normalizeSubject(name)
+    if (nk.length >= 2 && (key.includes(nk) || nk.includes(key))) return field
+  }
+  return null
+}
+
+/**
+ * 按表头与前几行内容猜表类型：表名不规范时的兜底。
+ * 返回 'revenue'|'input'|'stamp'|'balance'|'income'|'cashflow'|null
+ */
+export function detectTableType(table) {
+  const header = (table.header || []).map(normalizeHeader).join(' ')
+  // rows 可能是 object[]（tableToObject 后）或 string[][]，两种都取到单元格值
+  const sample = (table.rows || []).slice(0, 8).map((row) =>
+    (row && typeof row === 'object' && !Array.isArray(row) ? Object.values(row) : row)
+  ).flat().map((cell) => normalizeHeader(cell)).join(' ')
+  const all = `${header} ${sample}`
+  const has = (...words) => words.some((word) => all.includes(normalizeHeader(word)))
+
+  // 三表先判：它们的首列是科目名，特征词明确
+  if (has('资产总计', '负债合计', '所有者权益', '资产合计', '试算平衡')) return 'balance'
+  if (has('营业利润', '利润总额', '净利润', '营业成本')) return 'income'
+  if (has('现金及现金等价物', '现金净增加额', '现金流量')) return 'cashflow'
+  // 明细表
+  if (has('不得抵扣', '进项税额', '采购')) return 'input'
+  if (has('合同金额', '印花税', '税目')) return 'stamp'
+  if (has('征收率', '含税', '专票', '开票金额')) return 'revenue'
+  // 收入表最宽松：有"项目名称+金额"或表头含"金额/销售额"
+  if (has('项目名称', '销售额', '收入')) return 'revenue'
+  return null
+}
+
 /**
  * 找到表头行里对应的列索引。
  * 接受多个候选写法（同义列名），先精确、再包含，最后再看是否有一方包含另一方。
@@ -253,7 +300,7 @@ export function parseBalanceTable(table) {
     const item = String(itemCol >= 0 ? row[header[itemCol]] : '').trim()
     const value = pos(valueCol >= 0 ? row[header[valueCol]] : 0)
     if (!item) continue
-    const field = BALANCE_MAP[normalizeHeader(item)]
+    const field = matchField(item, BALANCE_MAP)
     if (field) out[field] = round2(value)
     else unknown.push(item)
   }
@@ -278,7 +325,7 @@ export function parseIncomeTable(table) {
     const item = String(itemCol >= 0 ? row[header[itemCol]] : '').trim()
     const value = num(valueCol >= 0 ? row[header[valueCol]] : 0)
     if (!item) continue
-    const field = INCOME_MAP[normalizeHeader(item)]
+    const field = matchField(item, INCOME_MAP)
     if (field) out[field] = round2(value)
     else unknown.push(item)
   }
@@ -296,7 +343,7 @@ export function parseCashflowTable(table) {
     const item = String(itemCol >= 0 ? row[header[itemCol]] : '').trim()
     const value = num(valueCol >= 0 ? row[header[valueCol]] : 0)
     if (!item) continue
-    const field = CASHFLOW_MAP[normalizeHeader(item)]
+    const field = matchField(item, CASHFLOW_MAP)
     if (field) out[field] = round2(value)
   }
   return { cashflow: out, warnings: [], valueCol }
@@ -315,27 +362,37 @@ export function importWorkbook(sheets) {
     const table = tableToObject(sheet)
     const name = String(sheet.name || '')
 
-    if (/收入|销售|开票|销项/.test(name)) {
+    // 先按表名认；表名不规范（Sheet1/表1/我的数据）时按表头与内容兜底猜。
+    let type = null
+    if (/收入|销售|开票|销项/.test(name)) type = 'revenue'
+    else if (/进项|采购/.test(name)) type = 'input'
+    else if (/合同|印花/.test(name)) type = 'stamp'
+    else if (/资产负债|试算平衡|资产/.test(name)) type = 'balance'
+    else if (/利润|损益/.test(name)) type = 'income'
+    else if (/现金流量|现金/.test(name)) type = 'cashflow'
+    else type = detectTableType(table)
+
+    if (type === 'revenue') {
       const parsed = parseRevenueTable(table)
       patch.revenue.items = [...(patch.revenue.items || []), ...parsed.items]
       warnings.push(...parsed.warnings)
-    } else if (/进项|采购|成本/.test(name)) {
+    } else if (type === 'input') {
       const parsed = parseInputTable(table)
       patch.revenue.inputs = [...(patch.revenue.inputs || []), ...parsed.inputs]
       warnings.push(...parsed.warnings)
-    } else if (/合同|印花/.test(name)) {
+    } else if (type === 'stamp') {
       const parsed = parseStampTable(table)
       patch.stamps = [...patch.stamps, ...parsed.stamps]
       warnings.push(...parsed.warnings)
-    } else if (/资产负债|试算平衡|资产/.test(name)) {
+    } else if (type === 'balance') {
       const parsed = parseBalanceTable(table)
       patch.statements.balance = { ...(patch.statements.balance || {}), ...parsed.balance }
       warnings.push(...parsed.warnings)
-    } else if (/利润|损益/.test(name)) {
+    } else if (type === 'income') {
       const parsed = parseIncomeTable(table)
       patch.statements.income = { ...(patch.statements.income || {}), ...parsed.income }
       warnings.push(...parsed.warnings)
-    } else if (/现金流量|现金/.test(name)) {
+    } else if (type === 'cashflow') {
       const parsed = parseCashflowTable(table)
       patch.statements.cashflow = { ...(patch.statements.cashflow || {}), ...parsed.cashflow }
       warnings.push(...parsed.warnings)

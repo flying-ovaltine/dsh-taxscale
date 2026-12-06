@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "dsh-taxscale",
-  "version": "2.1.0",
+  "version": "2.4.0",
   "description": "Tax workbench for Chinese enterprise and individual tax: computation across nine taxes with citations, statement reconciliation, worksheet and compliance reports.",
   "author": {
     "name": "WorkBuddy",
